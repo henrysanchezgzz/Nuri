@@ -200,6 +200,48 @@ def new_points(hs, as_, lgH, lgA, fam, form_w=0.25, prior_n=6.0):
 
 
 # ---------------------------------------------------------------- reconstrucción "antes del partido"
+def _ts(x):
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(x).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
+class Situ:
+    """Lo que un analista mira además de los promedios: descanso, rachas, local/visita, récord, serie entre ellos."""
+    def __init__(self):
+        self.t = defaultdict(lambda: {"last_ts": None, "res": [], "home": [], "road": []})
+        self.h2h = defaultdict(list)
+
+    def feats(self, g):
+        ts = _ts(g["ts"])
+        out = {}
+        for side, tid in (("h", g["h"]), ("a", g["a"])):
+            x = self.t[tid]
+            out[f"rest_{side}"] = round((ts - x["last_ts"]) / 86400, 2) if ts and x["last_ts"] else None
+            r5 = x["res"][-5:]
+            out[f"w5_{side}"] = sum(1 for w, _ in r5 if w > 0) if len(r5) == 5 else None
+            out[f"m5_{side}"] = round(sum(m for _, m in r5) / 5, 2) if len(r5) == 5 else None
+            out[f"wp_{side}"] = round(sum(1 for w, _ in x["res"] if w > 0) / len(x["res"]), 3) if x["res"] else None
+            sp = x["home"] if side == "h" else x["road"]
+            out[f"sp_{side}"] = round(sum(1 for w in sp if w > 0) / len(sp), 3) if len(sp) >= 3 else None
+            out[f"n_{side}"] = len(x["res"])
+        hh = self.h2h[tuple(sorted((g["h"], g["a"])))]
+        out["h2h"] = sum(1 if w == g["h"] else -1 if w == g["a"] else 0 for w in hh)
+        return out
+
+    def add(self, g):
+        ts = _ts(g["ts"])
+        m = g["sh"] - g["sa"]
+        for tid, mm, key in ((g["h"], m, "home"), (g["a"], -m, "road")):
+            x = self.t[tid]
+            x["last_ts"] = ts
+            x["res"].append((1 if mm > 0 else -1 if mm < 0 else 0, mm))
+            x[key].append(1 if mm > 0 else -1 if mm < 0 else 0)
+        self.h2h[tuple(sorted((g["h"], g["a"])))].append(g["h"] if m > 0 else g["a"] if m < 0 else None)
+
+
 class Table:
     def __init__(self):
         self.t = defaultdict(lambda: {"n": 0, "gf_sum": 0.0, "ga_sum": 0.0, "last": []})
@@ -397,8 +439,17 @@ async def main():
         out.setdefault("raw_counts", {})[lg] = len(evs)
         with_odds = sum(1 for g in games if g["odds"])
         tb = Table()
+        su = Situ()
         rows = []
         for g in games:
+            ft = su.feats(g)
+            mlc = ((g["odds"] or {}).get("ml") or {}).get("close")
+            if mlc and "home" in mlc and "away" in mlc and ft["n_h"] >= MIN_GP and ft["n_a"] >= MIN_GP:
+                pmv = devig(mlc)
+                out.setdefault("situ", []).append([fam, lg, g["id"], ft, {k: mlc[k] for k in mlc},
+                                                   {k: round(v, 4) for k, v in pmv.items()},
+                                                   "home" if g["sh"] > g["sa"] else "away" if g["sa"] > g["sh"] else "draw"])
+            su.add(g)
             hs, as_ = tb.stats(g["h"]), tb.stats(g["a"])
             if g["odds"] and hs and as_ and hs["n"] >= MIN_GP and as_["n"] >= MIN_GP and tb.lg_n >= 20:
                 lgH, lgA = tb.lg_h / tb.lg_n, tb.lg_a / tb.lg_n
