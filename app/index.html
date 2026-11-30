@@ -1051,8 +1051,8 @@ function vRes(){const W=weeks(),w=W[0],all=D.nuri.report.all_time||{};
    <div class="card anim"><p class="verdict">${esc(verdict(w,all))}</p></div>`;
   const L=D.nuri.report.levels||{},lv=['lock','alta','media','baja'].filter(k=>L[k]&&L[k].settled);
   const C=(D.nuri||{}).cal||{};
-  h+=C.n>=12?`<div class="card cal anim"><b>${Math.round(C.hit*100)}%</b><span>de aciertos en sus últimos ${C.n} picks de análisis. NURI esperaba ${Math.round(C.expected*100)}%${C.hit<C.expected-.03?', así que se volvió más exigente sola':''}.</span></div>`
-    :`<div class="card cal anim"><span>NURI se califica sola: cuando lleve 12 picks de análisis terminados te dice qué tanto acierta y se ajusta.</span></div>`;
+  h+=C.n>=12?`<div class="card cal anim"><b>${Math.round(C.hit*100)}%</b><span>de aciertos en sus últimos ${C.n} picks de análisis. NURI esperaba ${Math.round(C.expected*100)}%${C.hit<C.expected-.04?', así que se volvió más exigente sola':''}.</span></div>`
+    :`<div class="card cal anim"><span>Análisis nuevo desde el 29 de noviembre: sólo resultados probables a buen precio. Cuando lleve 12 picks terminados te dice qué tanto acierta y se ajusta sola.</span></div>`;
   if(lv.length)h+=`<div class="lvrow anim">${lv.map(k=>`<div class="lvc"><span class="bdg ${LV[k][1]}">${k==='lock'?ic('lock'):''}${LV[k][0]}</span><b>${nn(L[k].won)} – ${nn(L[k].lost)}</b></div>`).join('')}</div>`;
   if(ps.length)h+=`<div class="card anim">${ps.map(row).join('')}</div>`;
   const cw=(W.find(x=>x.current)||{start:Infinity}).start,old=W.filter(x=>!x.current&&x.start<cw&&x.picks);   // sólo semanas ya pasadas

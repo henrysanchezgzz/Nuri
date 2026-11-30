@@ -215,6 +215,18 @@ def diagnose(pb, result, feed, ps, now: float) -> dict:
                              "conf": c.get("conf_score"), "mv": round(c.get("mv") or 0, 3),
                              "start_h": round((r.get("start_ts", now) - now) / 3600, 1),
                              "seen_min": round((now - pb.seen.get(r["id"], now)) / 60, 1)})
+    try:   # picks de análisis v6: qué pasó la regla y qué se quedó cerca
+        import sure_picks as SP
+        from pickbook import stats_agreement, _for_against
+        tc = SP.team_candidates(result, feed, now, stats_agreement, pb.MIN_LEAD_S, pb.HORIZON_S, _for_against)
+        out["sure"] = [{"lg": c["row"].get("league"), "sel": c["row"].get("selection_label"), "mkt": c["row"].get("market_type"),
+                        "p": c["p"], "pm": c["p_mkt"], "pmod": c["p_model"], "odds": c["odds"], "ev": c["ev"],
+                        "book": c["book"], "start_h": round(((c["row"].get("start_ts") or now) - now) / 3600, 1)} for c in tc[:40]]
+        rows = (result.get("rows_index") or {}).values()
+        out["sure_pool"] = sum(1 for r in rows if r.get("status") == "pre" and (r.get("p") or 0) >= SP.PM_MIN
+                               and r.get("market_type") in SP.MARKETS)
+    except Exception as exc:
+        out["sure_err"] = f"{type(exc).__name__}: {exc}"
     try:   # goleadores: Bet365 contra DraftKings y contra el primer goleador (para calibrar)
         import scorers as S
         out["scorers"] = []

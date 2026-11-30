@@ -107,6 +107,12 @@ def _for_against(d: dict, side: str, fam: str) -> tuple[float, float] | None:
     return (a, b) if a is not None and b is not None else None
 
 
+def _v6(p: dict) -> bool:
+    """Pick de la regla nueva (v6): sólo resultados probables que el análisis confirma."""
+    i = p.get("id") or ""
+    return i.endswith("|S4") or "|sprop5:" in i
+
+
 def _split_pct(rec: str | None) -> float | None:
     if not rec:
         return None
@@ -598,37 +604,42 @@ class PickBook:
                 print(f"[picks] nuevo goleador · {rec['league']} · {c['player']} @ {c['odds']}")
 
     # ------------------------------------------------------------------ picks de análisis (tier S)
-    MAX_SURE_DAY = 12
-    MAX_SURE_LEAGUE_DAY = 4
+    MAX_SURE_DAY = 8
+    MAX_SURE_LEAGUE_DAY = 3
     SURE_STAKE = {"lock": 0.02, "alta": 0.015, "media": 0.01, "baja": 0.005}
 
     def sure_calibration(self, now: float) -> dict:
         """Se califica a sí mismo: compara lo que NURI esperaba acertar con lo que de verdad acertó (últimos 60
         picks de análisis). Si acierta menos de lo que dice, su análisis pesa menos y exige más ventaja."""
-        done = [p for p in db.list_nuri_picks(since_ts=now - 45 * 86400)
-                if p.get("tier") == "S" and p.get("result") in ("won", "lost", "half_won", "half_lost")][:60]
+        # sólo cuenta la regla nueva (v6): los picks de la regla vieja no dicen nada de ésta
+        done = [p for p in db.list_nuri_picks(since_ts=now - 60 * 86400)
+                if p.get("tier") == "S" and _v6(p) and p.get("result") in ("won", "lost", "half_won", "half_lost")][:60]
         n = len(done)
         if n < 12:
-            return {"n": n, "w_model": 0.65, "edge": 0.05}
+            return {"n": n, "k_scale": 1.0, "pm_min": None}
         hit = sum(1.0 if p["result"] == "won" else 0.5 if p["result"].startswith("half") else 0.0 for p in done) / n
-        exp = sum(p.get("p") or 0.6 for p in done) / n
+        exp = sum(p.get("p") or 0.65 for p in done) / n
         gap = exp - hit                                   # > 0: NURI se está creyendo de más
-        w = max(0.35, min(0.70, 0.65 - 1.5 * max(0.0, gap - 0.03)))
-        edge = 0.05 + max(0.0, gap - 0.03) * 0.6
-        return {"n": n, "hit": round(hit, 3), "expected": round(exp, 3), "w_model": round(w, 3), "edge": round(edge, 3)}
+        bad = max(0.0, gap - 0.04)
+        k_scale = max(0.0, 1.0 - bad * 10)                # 14 puntos abajo: su análisis ya no mueve el número
+        pm_min = round(min(0.72, 0.60 + bad), 3)          # y sólo entran resultados todavía más probables
+        return {"n": n, "hit": round(hit, 3), "expected": round(exp, 3), "k_scale": round(k_scale, 3),
+                "pm_min": pm_min}
 
     def _update_sure(self, result: dict, feed, now: float, existing: list, per_day: dict, stake_day: dict) -> None:
         import sure_picks as SP
         cal = self.sure_calibration(now)
-        SP.W_MODEL, SP.MIN_EDGE = cal["w_model"], cal["edge"]
+        SP.PM_MIN = cal.get("pm_min") or 0.60
         self.cal = cal
         try:
-            team = SP.team_candidates(result, feed, now, stats_agreement, self.MIN_LEAD_S, self.HORIZON_S, _for_against)
-            pl = SP.prop_candidates(feed, now, self.MIN_LEAD_S, self.HORIZON_S)
+            team = SP.team_candidates(result, feed, now, stats_agreement, self.MIN_LEAD_S, self.HORIZON_S, _for_against,
+                                      k_scale=cal["k_scale"])
+            pl = SP.prop_candidates(feed, now, self.MIN_LEAD_S, self.HORIZON_S, k_scale=cal["k_scale"])
         except Exception as exc:
             print(f"[picks] análisis: {type(exc).__name__}: {exc}")
             return
         taken = {p["event_id"] for p in existing if p.get("tier") == "S"}
+        existing = [p for p in existing if _v6(p)]          # los topes del día cuentan sólo la regla nueva
         s_day: dict[str, int] = {}
         s_lg: dict[tuple, int] = {}
         for p in existing:
@@ -653,7 +664,9 @@ class PickBook:
             stake = self.SURE_STAKE[lv]
             if stake_day.get(day, 0.0) + stake > self.MAX_STAKE_DAY:
                 continue
-            min_odds = max(SP.MIN_ODDS, round(1.02 / c["p"] + 0.004, 2))   # desde aquí NURI todavía ve ventaja
+            min_odds = max(SP.MIN_ODDS if c["p"] >= SP.SAFE_P else SP.SAFE_ODDS,
+                           round((1 + SP.EV_MIN) / c["p"] + 0.004, 2))   # abajo de esto la casa cobra de más
+            verb = "lo confirma" if c["p_model"] >= c["p_mkt"] - 0.02 else "no lo contradice"
             base = {"created_at": now, "tier": "S", "event_id": eid, "espn_id": raw.get("_espn_id"),
                     "league_code": raw.get("_league"), "sport": raw.get("sport"), "league": lg,
                     "home": (raw.get("home") or {}).get("name"), "away": (raw.get("away") or {}).get("name"),
@@ -664,20 +677,20 @@ class PickBook:
             if kind == "t":
                 r = c["row"]
                 why = ", ".join(c["notes"][:3])
-                rec = dict(base, id=f"{r['id']}|S3", market_key=r["market_key"], market_type=r["market_type"],
+                rec = dict(base, id=f"{r['id']}|S4", market_key=r["market_key"], market_type=r["market_type"],
                            market_label=r["market_label"], line=r.get("line"), selection=r["selection"],
                            selection_label=r["selection_label"], book=c["book"],
-                           reason=f"El análisis de NURI le da {round(c['p_model'] * 100)}% y el casino lo paga como si "
-                                  f"fuera {round(100 / c['odds'])}%." + (f" A favor: {why}." if why else ""))
+                           reason=f"El mercado ya lo ve en {round(c['p_mkt'] * 100)}% y el análisis de NURI {verb} "
+                                  f"({round(c['p_model'] * 100)}%)." + (f" A favor: {why}." if why else ""))
             else:
                 pr = c["pr"]
                 side_txt = "Más" if c["side"] == "over" else "Menos"
-                rec = dict(base, id=f"{eid}|sprop4:{pr['stat']}:{pr['athlete']}|{c['side']}",
+                rec = dict(base, id=f"{eid}|sprop5:{pr['stat']}:{pr['athlete']}|{c['side']}",
                            market_key=f"prop:{pr['stat']}:{pr['athlete']}:{pr['line']:g}", market_type="prop",
                            market_label=c["player"], line=pr["line"], selection=c["side"],
                            selection_label=f"{side_txt} de {pr['line']:g} {pr['label']}", book=None,
-                           reason=f"Con su historial NURI le da {round(c['p_model'] * 100)}% y el momio paga como "
-                                  f"{round(100 / c['odds'])}%. {'La pasó' if c['side'] == 'over' else 'Se quedó abajo'} "
+                           reason=f"El mercado ya lo ve en {round(c['p_mkt'] * 100)}% y su historial {verb} "
+                                  f"({round(c['p_model'] * 100)}%). {'La pasó' if c['side'] == 'over' else 'Se quedó abajo'} "
                                   f"en {c['hits']} de sus últimos {c['n']} y promedia {c['avg5']:.1f} en los últimos 5.")
             if db.add_nuri_pick(rec):
                 taken.add(eid)

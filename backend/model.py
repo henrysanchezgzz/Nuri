@@ -50,7 +50,7 @@ def _key_out(d: dict, side: str) -> int:
     return sum(1 for i in t.get("injuries") or [] if i.get("code") in ("out", "suspended") and i.get("name") in lead)
 
 
-def team_probs(d: dict, fam: str, for_against) -> dict | None:
+def team_probs(d: dict, fam: str, for_against, lg: str | None = None) -> dict | None:
     """{"ml": {home, draw?, away}, "total": fn(line)->p_over, "spread": fn(line, side)->p, "btts": p_yes, "src": n}"""
     if not d:
         return None

@@ -108,8 +108,8 @@ def _value_points(an: dict, p: dict) -> None:
     pr = an["probs"]
     if p.get("tier") == "S" and pr.get("fair"):
         imp = (1 / p["odds"]) if p.get("odds") else None
-        an["points"].insert(0, ["pos", f"NURI le da {pct(pr['fair'])} de que pase y el momio paga como si fuera "
-                                       f"{pct(imp)}: por eso conviene, sea favorito o no."])
+        an["points"].insert(0, ["pos", f"NURI le da {pct(pr['fair'])} de que pase: el mercado ya lo ve probable y "
+                                       f"el análisis de NURI no lo contradice (el momio paga como {pct(imp)})."])
         if pr.get("min_odds"):
             an["points"].append(["info", f"Tómala si tu casa paga {pr['min_odds']:.2f} o más."])
         return
