@@ -31,6 +31,7 @@ from mx_feeds import parse_espn_odds  # noqa: E402
 OUT = ROOT / "_out"
 OUT.mkdir(exist_ok=True)
 SITE = "https://site.api.espn.com/apis/site/v2/sports"
+CORE = "https://sports.core.api.espn.com/v2/sports"
 UA = {"User-Agent": "Mozilla/5.0 (NURI backtest)"}
 TODAY = date.today()
 
@@ -58,31 +59,48 @@ async def _get(client, url, params, lg):
             DEBUG.setdefault(lg, []).append(r.status_code)
             if r.status_code == 200:
                 return r.json()
+            if r.status_code in (400, 404):
+                return None
         except Exception as exc:
             DEBUG.setdefault(lg, []).append(f"{type(exc).__name__}: {exc}"[:120])
         await asyncio.sleep(1.5)
     return None
 
 
+SEM = asyncio.Semaphore(16)
+
+
 async def fetch_league(client, path, lg, start):
-    """Partidos de la temporada. Primero por rangos de fechas; si ESPN no los da, día por día."""
-    evs: dict = {}
+    """Partidos de la temporada, día por día (ESPN no acepta rangos de fechas aquí)."""
     url = f"{SITE}/{path}/{lg}/scoreboard"
-    d = start
-    while d <= TODAY:
-        e = min(d + timedelta(days=6), TODAY)
-        js = await _get(client, url, {"dates": f"{d:%Y%m%d}-{e:%Y%m%d}", "limit": 500}, lg)
+    days = [start + timedelta(days=i) for i in range((TODAY - start).days + 1)]
+
+    async def one(d):
+        async with SEM:
+            return await _get(client, url, {"dates": f"{d:%Y%m%d}"}, lg)
+    evs: dict = {}
+    for js in await asyncio.gather(*(one(d) for d in days)):
         for ev in (js or {}).get("events") or []:
             evs[ev["id"]] = ev
-        d = e + timedelta(days=1)
-    if not evs:
-        d = start
-        while d <= TODAY:
-            js = await _get(client, url, {"dates": f"{d:%Y%m%d}"}, lg + "#day")
-            for ev in (js or {}).get("events") or []:
-                evs[ev["id"]] = ev
-            d += timedelta(days=1)
     return list(evs.values())
+
+
+async def fetch_odds(client, path, lg, eid):
+    """Momio previo del partido ya jugado: API 'core' de ESPN (DraftKings) y, si no, el pickcenter del resumen."""
+    async with SEM:
+        js = await _get(client, f"{CORE}/{path}/leagues/{lg}/events/{eid}/competitions/{eid}/odds", None, lg + "#odds")
+    items = [x for x in (js or {}).get("items") or [] if isinstance(x, dict)]
+    items.sort(key=lambda x: 0 if "draft" in str((x.get("provider") or {}).get("name", "")).lower() else 1)
+    if items:
+        o = parse_espn_odds({"odds": items[:1]})
+        if o:
+            return o, items[0]
+    async with SEM:
+        js = await _get(client, f"{SITE}/{path}/{lg}/summary", {"event": eid}, lg + "#sum")
+    pc = [x for x in (js or {}).get("pickcenter") or [] if isinstance(x, dict)]
+    if pc:
+        return parse_espn_odds({"odds": pc[:1]}), pc[0]
+    return None, (items[0] if items else None)
 
 
 def parse(ev):
@@ -350,21 +368,34 @@ async def main():
     t0 = time.time()
     out = {"ts": time.time(), "leagues": {}, "sample_odds": {}}
     allrows = defaultdict(list)
-    async with httpx.AsyncClient(timeout=25, headers=UA, follow_redirects=True) as client:
-        sem = asyncio.Semaphore(6)
-
+    async with httpx.AsyncClient(timeout=25, headers=UA, follow_redirects=True,
+                                 limits=httpx.Limits(max_connections=20)) as client:
         async def one(L):
-            async with sem:
-                return L, await fetch_league(client, L[0], L[1], L[3])
+            return L, await fetch_league(client, L[0], L[1], L[3])
         res = await asyncio.gather(*(one(L) for L in LEAGUES))
+        # momios sólo de los partidos que se pueden evaluar (los dos equipos con MIN_GP partidos previos)
+        need = []
+        for (path, lg, fam, _), evs in res:
+            games = sorted(filter(None, (parse(e) for e in evs)), key=lambda g: g["ts"])
+            cnt: dict = defaultdict(int)
+            for g in games:
+                if cnt[g["h"]] >= MIN_GP and cnt[g["a"]] >= MIN_GP and not g["odds"]:
+                    need.append((path, lg, fam, g))
+                cnt[g["h"]] += 1
+                cnt[g["a"]] += 1
+        got = await asyncio.gather(*(fetch_odds(client, p_, l_, g["id"]) for p_, l_, f_, g in need))
+    odds_of = {}
+    for (p_, l_, f_, g), (o, raw) in zip(need, got):
+        odds_of[g["id"]] = o
+        if raw and f_ not in out["sample_odds"]:
+            out["sample_odds"][f_] = raw
     for (path, lg, fam, _), evs in res:
         games = sorted(filter(None, (parse(e) for e in evs)), key=lambda g: g["ts"])
+        for g in games:
+            if not g["odds"]:
+                g["odds"] = odds_of.get(g["id"])
         out.setdefault("raw_counts", {})[lg] = len(evs)
         with_odds = sum(1 for g in games if g["odds"])
-        if games and not out["sample_odds"].get(fam):
-            raw = next((e for e in evs if (e.get("competitions") or [{}])[0].get("odds")), None)
-            if raw:
-                out["sample_odds"][fam] = raw["competitions"][0]["odds"][0]
         tb = Table()
         rows = []
         for g in games:
@@ -429,7 +460,8 @@ async def main():
         f["cal"] = cal
         fams[fam] = f
     out["fams"] = fams
-    out["debug"] = {k: (v[:6] + ["…"] + v[-3:] if len(v) > 10 else v) for k, v in DEBUG.items()}
+    out["debug"] = {k: {"n": len(v), "first": v[:4], "codes": {c: list(map(str, v)).count(c) for c in set(map(str, v))}}
+                    for k, v in DEBUG.items()}
     out["secs"] = round(time.time() - t0, 1)
     (OUT / "probe.json").write_text(json.dumps(out, ensure_ascii=False, default=str))
     print(f"[backtest] listo en {out['secs']} s · " + ", ".join(f"{k}:{v['rows']}" for k, v in out["leagues"].items()))
