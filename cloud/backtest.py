@@ -444,6 +444,27 @@ async def main():
                         for ev_min in (-0.03, 0.0):
                             name = f"{model}|k{k}|pm{pm_min}|gap{gap}|ev{ev_min}"
                             f["sim"][name] = sim(rows, make_rule(model, k, pm_min, gap, 0.62, ev_min))
+        # ¿el visto bueno del modelo agrega algo? Resultados probables (mercado ≥ 55 %), por acuerdo del modelo
+        agree = {}
+        for model in ("old", "new", "new2"):
+            for mt in sorted({r["mt"] for r in rows}) + ["ALL"]:
+                bk = defaultdict(lambda: [0, 0.0, 0.0, 0.0])
+                for r in rows:
+                    if r["won"] is None or (mt != "ALL" and r["mt"] != mt):
+                        continue
+                    pmod = r["ps"].get(model)
+                    if pmod is None or r["pm"] < 0.55 or not (1.15 <= r["odds"] <= 1.9):
+                        continue
+                    dlt = pmod - r["pm"]
+                    b = "<-.03" if dlt < -0.03 else "±.03" if dlt < 0.03 else ".03-.08" if dlt < 0.08 else ">.08"
+                    x = bk[b]
+                    x[0] += 1
+                    x[1] += r["pm"]
+                    x[2] += r["won"]
+                    x[3] += (r["odds"] - 1) if r["won"] else -1
+                agree[f"{model}|{mt}"] = {b: {"n": v[0], "pm": round(v[1] / v[0], 3), "hit": round(v[2] / v[0], 3),
+                                              "roi": round(v[3] / v[0], 3)} for b, v in bk.items() if v[0]}
+        f["agree"] = agree
         # calibración por tramos del mercado y del modelo nuevo
         cal = {}
         for key in ("pm", "new", "old"):
