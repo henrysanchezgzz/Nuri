@@ -666,7 +666,7 @@ class PickBook:
                 continue
             min_odds = max(SP.MIN_ODDS if c["p"] >= SP.SAFE_P else SP.SAFE_ODDS,
                            round((1 + SP.EV_MIN) / c["p"] + 0.004, 2))   # abajo de esto la casa cobra de más
-            verb = "lo confirma" if c["p_model"] >= c["p_mkt"] - 0.02 else "no lo contradice"
+            verb = "lo confirma" if c["p_model"] >= c["p_mkt"] else "no lo contradice"
             base = {"created_at": now, "tier": "S", "event_id": eid, "espn_id": raw.get("_espn_id"),
                     "league_code": raw.get("_league"), "sport": raw.get("sport"), "league": lg,
                     "home": (raw.get("home") or {}).get("name"), "away": (raw.get("away") or {}).get("name"),
