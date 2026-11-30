@@ -1,0 +1,25 @@
+# NURI · prueba del análisis contra partidos ya jugados (no toca los picks ni la app)
+name: NURI backtest
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["cloud/backtest.py", "backend/model.py", "backend/sure_picks.py", ".github/workflows/backtest.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: cloud/requirements.txt
+      - run: pip install -q -r cloud/requirements.txt
+      - run: python cloud/backtest.py
