@@ -144,3 +144,136 @@ def prop_candidates(feed, now: float, min_lead: float, horizon: float, k_scale: 
                             "conf_score": round(j["p"] * 100 + j["ev"] * 50 + (hits - 5) * 0.2, 2), "ev_raw": e})
     out.sort(key=lambda c: -c["conf_score"])
     return out
+
+
+# ====================================================================== UNDERDOG CON FUNDAMENTO
+# Lo que mira un analista además del momio: racha, diferencia reciente, récord, local/visita, serie entre ellos y
+# bajas de sus mejores jugadores. Probado con partidos jugados de esta temporada (sin las bajas, que no hay historial):
+#   · NBA, underdog con 3+ factores a favor: 56 % de aciertos donde el mercado esperaba 42 % (25 partidos: muestra chica).
+#   · Fútbol, NHL y NFL: con los mismos factores el underdog ganó MENOS de lo que esperaba el mercado. Ahí no se usa.
+# Por eso sólo NBA, apuesta chica (0.5 %) y con su propio récord para ver si de verdad funciona.
+DOG_LEAGUES = {"nba"}
+DOG_PM = (0.30, 0.50)
+DOG_ODDS = (1.95, 3.40)
+DOG_MIN_FACTORS = 3
+DOG_MAX_DAY = 2
+
+
+def _wl(rec: str | None) -> float | None:
+    """'12-7' → 0.632 (el empate/prórroga cuenta como media)."""
+    try:
+        parts = [int(x) for x in str(rec).split("-")]
+    except Exception:
+        return None
+    if len(parts) < 2 or sum(parts) == 0:
+        return None
+    w, l_ = parts[0], parts[1]
+    t = parts[2] if len(parts) > 2 else 0
+    return (w + 0.5 * t) / (w + l_ + t)
+
+
+def _last5(form: list | None):
+    f = [g for g in (form or []) if g.get("own") is not None and g.get("opp") is not None][-5:]
+    if len(f) < 4:
+        return None, None
+    return sum(1 for g in f if g["own"] > g["opp"]), sum(g["own"] - g["opp"] for g in f) / len(f)
+
+
+def _rest_days(form: list | None, start_ts: float) -> float | None:
+    from datetime import datetime, timezone
+    ds = [g.get("at") for g in (form or []) if g.get("at")]
+    if not ds:
+        return None
+    try:
+        last = datetime.fromisoformat(max(ds).replace("Z", "+00:00"))
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        last = last.timestamp()
+    except Exception:
+        return None
+    return (start_ts - last) / 86400
+
+
+def dog_factors(d: dict, side: str, start_ts: float = 0) -> tuple[list[str], list[str]]:
+    """Factores a favor y en contra del equipo `side` frente a su rival, en palabras."""
+    opp = "away" if side == "home" else "home"
+    ts, to = d.get(side) or {}, d.get(opp) or {}
+    me, they = ts.get("short") or ts.get("name") or "", to.get("short") or to.get("name") or ""
+    pro, con = [], []
+    w_s, m_s = _last5(ts.get("form"))
+    w_o, m_o = _last5(to.get("form"))
+    if w_s is not None and w_o is not None:
+        if w_s > w_o:
+            pro.append(f"llega mejor: {w_s} de 5 contra {w_o} de 5 de {they}")
+        elif w_s < w_o:
+            con.append(f"{they} llega mejor en sus últimos 5")
+        if m_s > m_o + 1:
+            pro.append(f"mejor diferencia en sus últimos 5 ({m_s:+.1f} contra {m_o:+.1f})")
+    r_s, r_o = _wl(ts.get("record")), _wl(to.get("record"))
+    if r_s is not None and r_o is not None:
+        if r_s > r_o + 0.02:
+            pro.append(f"mejor récord ({ts.get('record')} contra {to.get('record')})")
+        elif r_o > r_s + 0.10:
+            con.append(f"{they} tiene mucho mejor récord")
+    sp_s, sp_o = _wl(ts.get("split")), _wl(to.get("split"))
+    if sp_s is not None and sp_o is not None and sp_s > sp_o:
+        pro.append(("mejor de local" if side == "home" else "mejor de visitante") + f" ({ts.get('split')}) que {they} "
+                   + ("de visitante" if side == "home" else "de local") + f" ({to.get('split')})")
+    h = d.get("h2h")
+    if h:
+        ws = h["home_wins"] if side == "home" else h["away_wins"]
+        wo = h["away_wins"] if side == "home" else h["home_wins"]
+        if ws > wo:
+            pro.append(f"le ganó en la serie de esta temporada ({ws}-{wo})")
+        elif wo > ws:
+            con.append(f"{they} le ganó en la serie de esta temporada")
+    lead_s = {x["name"] for x in ts.get("leaders") or []}
+    lead_o = {x["name"] for x in to.get("leaders") or []}
+    out_s = [i["name"] for i in ts.get("injuries") or [] if i.get("code") in ("out", "suspended") and i["name"] in lead_s]
+    out_o = [i["name"] for i in to.get("injuries") or [] if i.get("code") in ("out", "suspended") and i["name"] in lead_o]
+    if out_o and not out_s:
+        pro.append(f"a {they} le falta {', '.join(out_o[:2])}")
+    if out_s:
+        con.append(f"a {me} le falta {', '.join(out_s[:2])}")
+    if start_ts:
+        rs, ro = _rest_days(ts.get("form"), start_ts), _rest_days(to.get("form"), start_ts)
+        if rs is not None and ro is not None:
+            if ro < 1.6 <= rs:
+                pro.append(f"{they} jugó ayer y {me} viene descansado")
+            elif rs < 1.6 <= ro:
+                con.append(f"{me} jugó ayer y {they} viene descansado")
+    return pro, con
+
+
+def dog_candidates(result: dict, feed, now: float, min_lead: float, horizon: float) -> list[dict]:
+    rows = result.get("rows_index") or {}
+    out = []
+    raw_all = getattr(feed, "raw", {}) or {}
+    for rid, r in rows.items():
+        if r.get("status") != "pre" or r.get("market_type") != "ml" or r.get("selection") not in ("home", "away"):
+            continue
+        e = raw_all.get(r["event_id"]) or {}
+        if e.get("_league") not in DOG_LEAGUES or r.get("confidence") == "baja":
+            continue
+        if not (min_lead <= (r.get("start_ts") or 0) - now <= horizon):
+            continue
+        pm = r.get("p") or 0
+        odds = r.get("ref_odds")
+        q = (r.get("quotes") or [None])[0]
+        book = None
+        if q and q.get("odds") and q["odds"] >= (odds or 0) - 0.02:
+            odds, book = q["odds"], q.get("book")
+        if not (DOG_PM[0] <= pm <= DOG_PM[1]) or not odds or not (DOG_ODDS[0] <= odds <= DOG_ODDS[1]):
+            continue
+        d = (getattr(feed, "dossier", {}) or {}).get(r["event_id"])
+        if not d:
+            continue
+        pro, con = dog_factors(d, r["selection"], r.get("start_ts") or 0)
+        if len(pro) < DOG_MIN_FACTORS or len(con) > 1:
+            continue
+        p = min(pm + 0.04 + 0.02 * (len(pro) - DOG_MIN_FACTORS), pm + 0.08)
+        out.append({"row": r, "p": round(p, 4), "p_mkt": round(pm, 4), "odds": round(odds, 2), "book": book,
+                    "ev": round(p * odds - 1, 4), "pro": pro, "con": con,
+                    "conf_score": round(len(pro) * 10 - len(con) * 6 + p * 10, 2)})
+    out.sort(key=lambda c: -c["conf_score"])
+    return out

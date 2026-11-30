@@ -745,6 +745,10 @@ body.ios .betbox .btn:not(.lnk){background:#fff;color:#000;border:0;box-shadow:n
 html,body{overflow-x:hidden;max-width:100%}
 body.ios .sheet .ph-num{right:0}
 
+.bdg.l-dog{background:color-mix(in srgb,#ff9f0a 22%,transparent);color:#ff9f0a}
+.ph .bdg.l-dog,body.ios .ph .bdg.l-dog{background:#ff9f0a;color:#1c1c1e}
+.meter.m-dog i.f{background:#ff9f0a}
+
 </style>
 </head>
 <body class="ios">
@@ -854,7 +858,7 @@ function showLock(err){const l=$('#lock');l.classList.remove('hidden');
 /* ================= picks ================= */
 const logo=u=>u?`<img src="${esc(u)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`:'';
 const isProp=p=>p.market_type==='prop',isPlayer=p=>p.market_type==='prop'||p.market_type==='scorer';
-const LV={lock:['LOCK','l-lock'],alta:['Alta','l-alta'],media:['Media','l-media'],baja:['Baja','l-baja']},LVR={lock:0,alta:1,media:2,baja:3};
+const LV={lock:['LOCK','l-lock'],alta:['Alta','l-alta'],media:['Media','l-media'],baja:['Baja','l-baja'],dog:['Underdog','l-dog']},LVR={lock:0,alta:1,media:2,baja:3,dog:4};
 const lvl=p=>p.conf&&LV[p.conf]?p.conf:(p.tier==='A'?(p.ev>=0.09?'alta':'media'):'media');
 function badge(p){const l=lvl(p);return `<span class="bdg ${LV[l][1]}">${l==='lock'?ic('lock'):''}${LV[l][0]}</span>`}
 function action(p){
@@ -903,7 +907,7 @@ function quotes(p,an){const pr=(an&&an.probs)||{};
   return `<div class="pq"><div><small>${esc(p.tier==='S'?'Momio aprox.':(p.book||'Casa'))}</small><b>${f2(p.odds)}</b></div>
    <div><small>Lo justo</small><b>${pr.fair_odds?f2(pr.fair_odds):'—'}</b></div>
    <div class="ev"><small>Ventaja</small><b>${pr.edge!=null?(pr.edge>=0?'+':'')+Math.round(pr.edge*100)+'%':'—'}</b></div></div>`}
-function meter(p){const l=lvl(p),n={baja:1,media:2,alta:3,lock:4}[l];
+function meter(p){const l=lvl(p),n={baja:1,media:2,alta:3,lock:4,dog:1}[l];
   return `<div class="meter m-${l}">${[1,2,3,4].map(i=>`<i class="${i<=n?'f':''}"></i>`).join('')}<span>Confianza <b>${LV[l][0]}</b></span></div>`}
 const PT={pos:['check','var(--accent)'],neg:['alert','var(--amber)'],info:['info','var(--blue)']};
 function pts(list,n){return (list||[]).slice(0,n||99).map(([k,t])=>`<div class="pt"><span class="ico" style="--c:${(PT[k]||PT.info)[1]}">${ic((PT[k]||PT.info)[0])}</span><p>${esc(t)}</p></div>`).join('')}
@@ -933,7 +937,7 @@ function predBar(an){const pr=an.pred,T=an.teams;if(!pr||pr.home==null)return ''
 function seasonRows(an){const rows=an.rows||[];if(!rows.length)return '';const T=an.teams;
   return `<div class="ghead">Temporada</div><div class="grp srows"><div class="sr-h"><span>${esc(T.home.short||T.home.name)}</span><span>${esc(T.away.short||T.away.name)}</span></div>
    ${rows.map(r=>`<div class="sr"><b class="${r.better==='home'?'up':''}">${nn(r.home)}</b><span>${esc(r.label)}</span><b class="${r.better==='away'?'up':''}">${nn(r.away)}</b></div>`).join('')}</div>`}
-const LVTXT2={lock:'NURI lo ve en 80% o más.',alta:'NURI lo ve entre 70% y 80%.',media:'NURI lo ve entre 60% y 70%: apuesta más chica.',baja:'Menos de 60%, pero el momio paga de más: apuesta mínima.'};
+const LVTXT2={lock:'NURI lo ve en 80% o más.',alta:'NURI lo ve entre 70% y 80%.',media:'NURI lo ve entre 60% y 70%: apuesta más chica.',baja:'Menos de 60%, pero el momio paga de más: apuesta mínima.',dog:'No es favorito, pero las estadísticas lo respaldan (racha, récord, local/visita, serie, bajas del rival). Experimental: apuesta mínima.'};
 function anSheet(p){const an=p.an,r=RES[p.result]||RES.pending,T=an.teams||{},side=an.pick_side;
   const forms=(T.home&&T.home.form&&T.home.form.length)||(T.away&&T.away.form&&T.away.form.length)?
    `<div class="ghead">Últimos 5</div><div class="grp forms">${formRow(T.home,side==='home')}${formRow(T.away,side==='away')}</div>`:'';
@@ -979,8 +983,8 @@ function myStats(){const ps=allPicks(),byId=Object.fromEntries(ps.map(p=>[p.id,p
   for(const [id,b] of Object.entries(bets)){const o=betOutcome(b,byId[id]);st.n++;
     if(o===null){st.pend++;st.pendAmt+=b.amt;continue}st.staked+=b.amt;st.profit+=o;if(o>0)st.won++;else if(o<0)st.lost++}
   return st}
-const FILT=[['all','Todos'],['alta','Alta+'],['lock','Lock']];
-function passFilt(p){const f=prefs.filt||'all',l=lvl(p);return f==='all'||(f==='lock'?l==='lock':(l==='lock'||l==='alta'))}
+const FILT=[['all','Todos'],['alta','Alta+'],['lock','Lock'],['dog','Underdog']];
+function passFilt(p){const f=prefs.filt||'all',l=lvl(p);return f==='all'||(f==='dog'?l==='dog':f==='lock'?l==='lock':(l==='lock'||l==='alta'))}
 function vPicks(){const n=D.nuri,t=now();
   const all=[...(n.active||[])].filter(passFilt).sort((a,b)=>(LVR[lvl(a)]-LVR[lvl(b)])||(a.start_ts-b.start_ts));
   // los de "búscala" valen mientras tu casa no copie la línea: después de 3 h probablemente ya cambió
@@ -1049,7 +1053,7 @@ function vRes(){const W=weeks(),w=W[0],all=D.nuri.report.all_time||{};
   const sub=w.settled?(prefs.bank>0?`Vas ${pesos(money(ps))}`:`Vas ${unitsTxt(w.units||0)}`):(w.pending?'Picks por jugarse':'Sin picks todavía');
   let h=bankCard()+`<div class="hero anim"><div class="lbl">Picks de NURI esta semana</div><div class="big">${nn(w.won||0)} – ${nn(w.lost||0)}</div><span class="pill">${esc(sub)}</span></div>
    <div class="card anim"><p class="verdict">${esc(verdict(w,all))}</p></div>`;
-  const L=D.nuri.report.levels||{},lv=['lock','alta','media','baja'].filter(k=>L[k]&&L[k].settled);
+  const L=D.nuri.report.levels||{},lv=['lock','alta','media','baja','dog'].filter(k=>L[k]&&L[k].settled);
   const C=(D.nuri||{}).cal||{};
   h+=C.n>=12?`<div class="card cal anim"><b>${Math.round(C.hit*100)}%</b><span>de aciertos en sus últimos ${C.n} picks de análisis. NURI esperaba ${Math.round(C.expected*100)}%${C.hit<C.expected-.04?', así que se volvió más exigente sola':''}.</span></div>`
     :`<div class="card cal anim"><span>Análisis nuevo desde el 29 de noviembre: sólo resultados probables a buen precio. Cuando lleve 12 picks terminados te dice qué tanto acierta y se ajusta sola.</span></div>`;
@@ -1068,7 +1072,7 @@ function vRes(){const W=weeks(),w=W[0],all=D.nuri.report.all_time||{};
 
 /* ================= hojas ================= */
 const LVTXT={lock:'Todas las señales de NURI coinciden. Es lo más fuerte que da.',alta:'Casi todas las señales a favor.',
-  media:'Hay valor, pero con menos señales a favor: apuesta más chica.',baja:'Valor justo y pocas señales: apuesta mínima.'};
+  media:'Hay valor, pero con menos señales a favor: apuesta más chica.',baja:'Valor justo y pocas señales: apuesta mínima.',dog:'Underdog con fundamento: 3 o más estadísticas a su favor. Apuesta mínima.'};
 function pickSheet(id){const p=allPicks().find(x=>x.id===id);if(!p)return;if(p.an)return anSheet(p);const r=RES[p.result]||RES.pending;
   const fin=p.result==='pending'?'':isProp(p)?(p.final_home!=null?`Terminó con ${p.final_home}. `:''):(p.final_home!=null?`Quedó ${p.final_home}-${p.final_away}. `:'');
   openSheet(`<h2>${esc(p.selection_label)}</h2><div class="sub-c">${isPlayer(p)?esc(p.market_label)+' · ':''}${esc(p.home)} vs ${esc(p.away)}<br>${esc(when(p.start_ts))}</div>

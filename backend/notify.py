@@ -106,7 +106,7 @@ class Notifier:
     def pick(self, p: dict, tz) -> None:
         book = {"Caliente.mx": "Caliente"}.get(p.get("book") or "", p.get("book"))
         when = f"{p['home']} vs {p['away']} · {_when(p['start_ts'], tz)}"
-        lvl = {"lock": "LOCK", "alta": "Confianza alta", "media": "Confianza media", "baja": "Confianza baja"}.get(
+        lvl = {"lock": "LOCK", "alta": "Confianza alta", "media": "Confianza media", "baja": "Confianza baja", "dog": "Underdog"}.get(
             p.get("conf") or "", "")
         pre = f"{lvl} · " if lvl else ""
         if p["tier"] == "P":

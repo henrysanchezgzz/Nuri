@@ -222,6 +222,8 @@ def diagnose(pb, result, feed, ps, now: float) -> dict:
         out["sure"] = [{"lg": c["row"].get("league"), "sel": c["row"].get("selection_label"), "mkt": c["row"].get("market_type"),
                         "p": c["p"], "pm": c["p_mkt"], "pmod": c["p_model"], "odds": c["odds"], "ev": c["ev"],
                         "book": c["book"], "start_h": round(((c["row"].get("start_ts") or now) - now) / 3600, 1)} for c in tc[:40]]
+        out["dogs"] = [{"sel": c["row"].get("selection_label"), "pm": c["p_mkt"], "odds": c["odds"], "pro": c["pro"],
+                        "con": c["con"]} for c in SP.dog_candidates(result, feed, now, pb.MIN_LEAD_S, pb.HORIZON_S)[:10]]
         rows = (result.get("rows_index") or {}).values()
         out["sure_pool"] = sum(1 for r in rows if r.get("status") == "pre" and (r.get("p") or 0) >= SP.PM_MIN
                                and r.get("market_type") in SP.MARKETS)

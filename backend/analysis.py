@@ -106,6 +106,19 @@ def build(p: dict, feed, hist: dict | None = None, book_label: str | None = None
 
 def _value_points(an: dict, p: dict) -> None:
     pr = an["probs"]
+    if p.get("conf") == "dog":
+        import sure_picks as SP
+        reason = p.get("reason") or ""
+        an["points"].insert(0, ["pos", "Underdog con fundamento: no es favorito, pero 3 o más estadísticas lo respaldan."])
+        if "respaldan:" in reason:
+            fs = [f.strip() for f in reason.split("respaldan:", 1)[1].split(" En contra:")[0].rstrip(".").split(";") if f.strip()]
+            for i, f in enumerate(fs):
+                an["points"].insert(1 + i, ["pos", f[0].upper() + f[1:] + "."])
+        if " En contra: " in reason:
+            an["points"].append(["neg", reason.split(" En contra: ", 1)[1]])
+        an["points"].append(["info", f"NURI le da {pct(p['p'])}. Es experimental: apuesta mínima "
+                                     f"(sólo NBA; en la prueba con partidos jugados ganó más de lo que esperaba el mercado)."])
+        return
     if p.get("tier") == "S" and pr.get("fair"):
         imp = (1 / p["odds"]) if p.get("odds") else None
         an["points"].insert(0, ["pos", f"NURI le da {pct(pr['fair'])} de que pase: el mercado ya lo ve probable y "

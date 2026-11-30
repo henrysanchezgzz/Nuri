@@ -186,7 +186,7 @@ def parse_form(js: dict, side_of: dict) -> dict:
                 "own": int(own) if own is not None else None, "opp": int(opp) if opp is not None else None,
                 "vs": ((e.get("opponent") or {}).get("abbreviation") or "")[:5],
                 "vs_name": (e.get("opponent") or {}).get("displayName") or "",
-                "home": is_home, "date": (e.get("gameDate") or "")[:10],
+                "home": is_home, "date": (e.get("gameDate") or "")[:10], "at": e.get("gameDate") or "",
                 "comp": e.get("leagueAbbreviation") or "",
             })
         out[side].sort(key=lambda x: x["date"])

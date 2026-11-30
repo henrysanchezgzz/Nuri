@@ -538,6 +538,10 @@ class PickBook:
                       f"{rec['selection_label']} @ {rec['odds']}")
         self.confirming = confirming
         self._update_sure(result, feed, now, existing, per_day, stake_day)
+        try:
+            self._update_dog(result, feed, now, db.list_nuri_picks(since_ts=now - 3 * 86400), per_day, stake_day)
+        except Exception as exc:
+            print(f"[picks] underdogs: {type(exc).__name__}: {exc}")
         self._update_scorers(feed, now, existing, per_day, stake_day)
         self._update_real_props(feed, now, existing, per_day, stake_day)
         self._update_props(feed, now, existing, per_day, stake_day)
@@ -701,6 +705,51 @@ class PickBook:
                 if self.notifier:
                     self.notifier.pick(rec, MX_TZ)
                 print(f"[picks] nuevo pick de análisis · {lg} · {rec['market_label']} · {rec['selection_label']} @ {rec['odds']}")
+
+    # ------------------------------------------------------------------ underdog con fundamento (NBA, experimental)
+    DOG_STAKE = 0.005
+
+    def _update_dog(self, result: dict, feed, now: float, existing: list, per_day: dict, stake_day: dict) -> None:
+        import sure_picks as SP
+        cands = SP.dog_candidates(result, feed, now, self.MIN_LEAD_S, self.HORIZON_S)
+        taken = {p["event_id"] for p in existing if p.get("tier") == "S" and p.get("result") != "retired"}
+        d_day: dict[str, int] = {}
+        for p in existing:
+            if (p.get("id") or "").endswith("|U1"):
+                d_ = datetime.fromtimestamp(p["start_ts"] or now, MX_TZ).date().isoformat()
+                d_day[d_] = d_day.get(d_, 0) + 1
+        for c in cands:
+            r = c["row"]
+            eid = r["event_id"]
+            raw = (feed.raw or {}).get(eid) or {}
+            if eid in taken:
+                continue
+            day = datetime.fromtimestamp(raw.get("start_ts") or now, MX_TZ).date().isoformat()
+            if d_day.get(day, 0) >= SP.DOG_MAX_DAY:
+                continue
+            lg = raw.get("league") or r.get("league")
+            pro = "; ".join(c["pro"][:4])
+            rec = {"created_at": now, "tier": "S", "event_id": eid, "espn_id": raw.get("_espn_id"),
+                   "league_code": raw.get("_league"), "sport": raw.get("sport"), "league": lg,
+                   "home": (raw.get("home") or {}).get("name"), "away": (raw.get("away") or {}).get("name"),
+                   "home_logo": (raw.get("home") or {}).get("logo"), "away_logo": (raw.get("away") or {}).get("logo"),
+                   "start_ts": raw.get("start_ts"), "odds": c["odds"], "min_odds": SP.DOG_ODDS[0], "p": c["p"],
+                   "ev": c["ev"], "stake_pct": self.DOG_STAKE, "conf": "dog", "conf_score": round(c["p"] * 100, 1),
+                   "score": c["p"], "stats_score": len(c["pro"]), "move": None,
+                   "id": f"{r['id']}|U1", "market_key": r["market_key"], "market_type": r["market_type"],
+                   "market_label": r["market_label"], "line": r.get("line"), "selection": r["selection"],
+                   "selection_label": r["selection_label"], "book": c["book"],
+                   "reason": f"Underdog con fundamento: el mercado le da {round(c['p_mkt'] * 100)}%, pero las "
+                             f"estadísticas lo respaldan: {pro}."
+                             + (f" En contra: {c['con'][0]}." if c["con"] else "")}
+            if db.add_nuri_pick(rec):
+                taken.add(eid)
+                d_day[day] = d_day.get(day, 0) + 1
+                per_day[day] = per_day.get(day, 0) + 1
+                stake_day[day] = stake_day.get(day, 0.0) + self.DOG_STAKE
+                if self.notifier:
+                    self.notifier.pick(rec, MX_TZ)
+                print(f"[picks] nuevo underdog · {lg} · {rec['selection_label']} @ {rec['odds']}")
 
     # ------------------------------------------------------------------ props con momio real (Caliente / Codere)
     MAX_REAL_PROPS_DAY = 10
@@ -1074,7 +1123,7 @@ class PickBook:
                                      "created_at", "close_p", "close_odds", "line", "market_type", "conf",
                                      "conf_score")}
             item["book"] = book_name(p["book"]) if p["book"] else None
-            if p.get("tier") == "S" and p.get("p"):          # el nivel es la probabilidad (LOCK 80 %+)
+            if p.get("tier") == "S" and p.get("p") and p.get("conf") != "dog":   # el nivel es la probabilidad (LOCK 80 %+)
                 import sure_picks as SP
                 item["conf"], item["conf_score"] = SP.level(p["p"]), round(p["p"] * 100, 1)
             item["clv"] = round(p["close_p"] - p["p"], 4) if p.get("close_p") is not None else None
@@ -1130,7 +1179,7 @@ class PickBook:
                                                                    "label": week_label(week_start(now)), "current": True}
         total = self._summary(every if every is not None else picks)
         allp = every if every is not None else picks
-        levels = {lvl: self._summary([p for p in allp if p.get("conf") == lvl]) for lvl, _ in LEVELS}
+        levels = {lvl: self._summary([p for p in allp if p.get("conf") == lvl]) for lvl in [x for x, _ in LEVELS] + ["dog"]}
         return {"this_week": this, "weeks": rows[:12], "all_time": total, "verdict": self._verdict(this, total),
                 "levels": levels}
 
