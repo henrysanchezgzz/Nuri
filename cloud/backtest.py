@@ -481,6 +481,10 @@ async def main():
         f["cal"] = cal
         fams[fam] = f
     out["fams"] = fams
+    out["rows"] = [[r["fam"], r["lg"], r["mt"], r["sel"], r["gid"], r["odds"], round(r["pm"], 4),
+                    None if r["ps"].get("old") is None else round(r["ps"]["old"], 4),
+                    None if r["ps"].get("new2") is None else round(r["ps"]["new2"], 4), r["won"], r.get("line")]
+                   for rows in allrows.values() for r in rows]
     out["debug"] = {k: {"n": len(v), "first": v[:4], "codes": {c: list(map(str, v)).count(c) for c in set(map(str, v))}}
                     for k, v in DEBUG.items()}
     out["secs"] = round(time.time() - t0, 1)
