@@ -48,21 +48,40 @@ LEAGUES = [  # (ruta ESPN, código, familia del modelo, inicio de temporada)
 MIN_GP = 4
 
 
+DEBUG: dict = {}
+
+
+async def _get(client, url, params, lg):
+    for _ in range(3):
+        try:
+            r = await client.get(url, params=params)
+            DEBUG.setdefault(lg, []).append(r.status_code)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as exc:
+            DEBUG.setdefault(lg, []).append(f"{type(exc).__name__}: {exc}"[:120])
+        await asyncio.sleep(1.5)
+    return None
+
+
 async def fetch_league(client, path, lg, start):
-    evs, d, samples = {}, start, []
+    """Partidos de la temporada. Primero por rangos de fechas; si ESPN no los da, día por día."""
+    evs: dict = {}
+    url = f"{SITE}/{path}/{lg}/scoreboard"
+    d = start
     while d <= TODAY:
-        e = min(d + timedelta(days=9), TODAY)
-        url = f"{SITE}/{path}/{lg}/scoreboard"
-        for _ in range(2):
-            try:
-                r = await client.get(url, params={"dates": f"{d:%Y%m%d}-{e:%Y%m%d}", "limit": 1000})
-                if r.status_code == 200:
-                    for ev in r.json().get("events") or []:
-                        evs[ev["id"]] = ev
-                    break
-            except Exception:
-                await asyncio.sleep(1)
+        e = min(d + timedelta(days=6), TODAY)
+        js = await _get(client, url, {"dates": f"{d:%Y%m%d}-{e:%Y%m%d}", "limit": 500}, lg)
+        for ev in (js or {}).get("events") or []:
+            evs[ev["id"]] = ev
         d = e + timedelta(days=1)
+    if not evs:
+        d = start
+        while d <= TODAY:
+            js = await _get(client, url, {"dates": f"{d:%Y%m%d}"}, lg + "#day")
+            for ev in (js or {}).get("events") or []:
+                evs[ev["id"]] = ev
+            d += timedelta(days=1)
     return list(evs.values())
 
 
@@ -340,6 +359,7 @@ async def main():
         res = await asyncio.gather(*(one(L) for L in LEAGUES))
     for (path, lg, fam, _), evs in res:
         games = sorted(filter(None, (parse(e) for e in evs)), key=lambda g: g["ts"])
+        out.setdefault("raw_counts", {})[lg] = len(evs)
         with_odds = sum(1 for g in games if g["odds"])
         if games and not out["sample_odds"].get(fam):
             raw = next((e for e in evs if (e.get("competitions") or [{}])[0].get("odds")), None)
@@ -409,9 +429,14 @@ async def main():
         f["cal"] = cal
         fams[fam] = f
     out["fams"] = fams
+    out["debug"] = {k: (v[:6] + ["…"] + v[-3:] if len(v) > 10 else v) for k, v in DEBUG.items()}
     out["secs"] = round(time.time() - t0, 1)
     (OUT / "probe.json").write_text(json.dumps(out, ensure_ascii=False, default=str))
     print(f"[backtest] listo en {out['secs']} s · " + ", ".join(f"{k}:{v['rows']}" for k, v in out["leagues"].items()))
+    import base64, gzip
+    blob = base64.b64encode(gzip.compress(json.dumps(out, default=str).encode(), 9)).decode()
+    for i in range(0, len(blob), 8000):
+        print(f"BT|{i // 8000:03d}|{blob[i:i + 8000]}")
 
 
 if __name__ == "__main__":
