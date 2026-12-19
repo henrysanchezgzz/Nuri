@@ -1,0 +1,32 @@
+{
+ "ok": true,
+ "started": 1797681157.6797972,
+ "steps": [
+  "[estado] abierto · última corrida hace 6 min",
+  "[ESPN] 271 partidos · 122 resúmenes · 202 ok / 0 errores",
+  "[props] historial bajado de 1 jugadores",
+  "[props] 849 líneas de jugadores en 15 partidos · 719 goleadores en 25 partidos de fútbol",
+  "[motor] 214 partidos · 2860 selecciones analizadas",
+  "[goleadores] partidos con primer goleador y anota de Bet365: 41 · candidatos 11",
+  "[picks] activos 12 · calificados ahora 0 · confirmando 0 · props candidatos 4",
+  "[avisos] enviados 0 · pendientes 0",
+  "[listo] 6.7 s · datos 38 KB"
+ ],
+ "version": "6.1.0",
+ "espn": {
+  "ok": 202,
+  "err": 0,
+  "events": 271,
+  "summaries": 122
+ },
+ "props": {
+  "events": 15,
+  "props": 849,
+  "errors": 0
+ },
+ "analyzed": {
+  "events": 214,
+  "selections": 2860
+ },
+ "finished": 1797681164.3993685
+}
